@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, Plus, Trash2, Upload, X } from 'lucide-react';
 import { DEMO_CATEGORIES } from '@/data/demo-data';
+import { uploadProductMedia } from '@/services/productsService';
 import { slugify } from '@/lib/format';
 import {
   HeroTheme,
@@ -114,23 +115,22 @@ export function ProductFormModal({
     }
   };
 
-  const handleFileUpload = (
+  const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    setter: (dataUrl: string) => void
+    setter: (url: string) => void
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setError('Selecione um arquivo de imagem válido (PNG, JPG ou WebP).');
+    setError(null);
+    const result = await uploadProductMedia(file);
+    if (!result.ok || !result.url) {
+      setError(
+        result.error ||
+          'Selecione um arquivo de imagem válido (PNG, JPG ou WebP até 5 MB).'
+      );
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setter(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setter(result.url);
   };
 
   const addVariantRow = () => {

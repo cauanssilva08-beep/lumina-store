@@ -15,6 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useLuminaStore } from '@/context/LuminaStoreContext';
+import { submitOrderRequest } from '@/services/ordersService';
 import {
   cn,
   formatBRL,
@@ -35,6 +36,7 @@ export default function FinalizarPage() {
   const router = useRouter();
   const {
     hydrated,
+    supabaseEnabled,
     products,
     cart,
     cartSubtotal,
@@ -170,7 +172,7 @@ export default function FinalizarPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSubmitOrder = () => {
+  const handleSubmitOrder = async () => {
     if (submitting) return;
     if (!validateStep(3)) return;
     if (!whatsappConsent) {
@@ -183,28 +185,71 @@ export default function FinalizarPage() {
     setSubmitting(true);
     setError(null);
 
+    const addressPayload =
+      deliveryType === 'entrega'
+        ? {
+            street: street.trim(),
+            number: number.trim(),
+            complement: complement.trim() || undefined,
+            neighborhood: neighborhood.trim(),
+            city: city.trim(),
+            reference: reference.trim() || undefined,
+            bestTime: bestTime.trim() || undefined,
+          }
+        : null;
+
+    let serverOverride:
+      | { id: string; code: string; estimatedTotal?: number }
+      | undefined;
+
+    if (supabaseEnabled) {
+      try {
+        const rpcRes = await submitOrderRequest({
+          idempotencyKey: idempotencyKeyRef.current,
+          customerName: fullName.trim(),
+          customerWhatsapp: whatsapp.trim(),
+          whatsappConsent: true,
+          deliveryType,
+          deliveryAddress: addressPayload,
+          paymentPreference,
+          couponCode: appliedCoupon?.code ?? null,
+          notes: cartNotes.trim() || null,
+          items: cart.map((line) => ({
+            product_id: line.productId,
+            variant_id: line.variantId ?? null,
+            quantity: line.quantity,
+          })),
+        });
+        if (rpcRes) {
+          serverOverride = {
+            id: rpcRes.orderId,
+            code: rpcRes.code,
+            estimatedTotal: rpcRes.estimatedTotal,
+          };
+        }
+      } catch (err) {
+        setSubmitting(false);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível registrar o pedido no servidor.'
+        );
+        return;
+      }
+    }
+
     const result = createOrder(
       {
         customerName: fullName.trim(),
         customerWhatsapp: whatsapp.trim(),
         whatsappConsent: true,
         deliveryType,
-        address:
-          deliveryType === 'entrega'
-            ? {
-                street: street.trim(),
-                number: number.trim(),
-                complement: complement.trim() || undefined,
-                neighborhood: neighborhood.trim(),
-                city: city.trim(),
-                reference: reference.trim() || undefined,
-                bestTime: bestTime.trim() || undefined,
-              }
-            : null,
+        address: addressPayload,
         paymentPreference,
         notes: cartNotes.trim() || undefined,
       },
-      idempotencyKeyRef.current
+      idempotencyKeyRef.current,
+      serverOverride
     );
 
     if (!result) {

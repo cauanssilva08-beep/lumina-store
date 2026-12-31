@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -36,8 +36,21 @@ export default function AdminLayout({
 }>) {
   const pathname = usePathname();
   const router = useRouter();
-  const { resetDemoData, orders, reviews, hydrated } = useLuminaStore();
+  const {
+    resetDemoData,
+    refreshAdminData,
+    orders,
+    reviews,
+    storeSettings,
+    hydrated,
+    supabaseEnabled,
+  } = useLuminaStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (pathname === '/admin/login' || !hydrated || !supabaseEnabled) return;
+    void refreshAdminData();
+  }, [pathname, hydrated, supabaseEnabled, refreshAdminData]);
 
   const handleLogout = async () => {
     try {
@@ -140,14 +153,16 @@ export default function AdminLayout({
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
             Ver Vitrine
           </Link>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-blush-100 text-xs font-bold text-ink-soft transition-colors hover:bg-blush-200 hover:text-ink cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Resetar demo
-          </button>
+          {storeSettings.demoMode && (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-blush-100 text-xs font-bold text-ink-soft transition-colors hover:bg-blush-200 hover:text-ink cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Resetar demo
+            </button>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -202,17 +217,19 @@ export default function AdminLayout({
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 Ver Vitrine
               </Link>
-              <button
-                type="button"
-                onClick={() => {
-                  setSidebarOpen(false);
-                  handleReset();
-                }}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-blush-100 text-xs font-bold text-ink-soft cursor-pointer"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                Resetar demo
-              </button>
+              {storeSettings.demoMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarOpen(false);
+                    handleReset();
+                  }}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-blush-100 text-xs font-bold text-ink-soft cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Resetar demo
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -241,24 +258,28 @@ export default function AdminLayout({
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-blush-100 px-3 py-1.5 text-[11px] font-semibold text-ink-soft lumina-border-rose-soft">
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-              <span className="sm:hidden truncate">Modo Demo</span>
-              <span className="hidden sm:inline truncate">
-                Modo Demo — na versão final protegido por login da lojista
-              </span>
-            </div>
+            {storeSettings.demoMode && (
+              <div className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-blush-100 px-3 py-1.5 text-[11px] font-semibold text-ink-soft lumina-border-rose-soft">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+                <span className="sm:hidden truncate">Modo Demo</span>
+                <span className="hidden sm:inline truncate">
+                  Modo Demo — na versão final protegido por login da lojista
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleReset}
-              className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-rose-gold/25 px-3.5 text-xs font-bold text-ink-soft transition-colors hover:bg-blush-100 hover:text-ink cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Resetar
-            </button>
+            {storeSettings.demoMode && (
+              <button
+                type="button"
+                onClick={handleReset}
+                className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-rose-gold/25 px-3.5 text-xs font-bold text-ink-soft transition-colors hover:bg-blush-100 hover:text-ink cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Resetar
+              </button>
+            )}
             <Link
               href="/"
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-plum px-3.5 text-xs font-bold text-pearl transition-colors hover:bg-ink"

@@ -76,7 +76,7 @@ export default function AdminLoginPage() {
       <div className="lumina-card-lg w-full max-w-md p-7 sm:p-10 space-y-6">
         <div className="flex flex-col items-center text-center space-y-3">
           <img
-            src="/logo-lumina.PNG"
+            src="/logo-lumina.png"
             alt="LUMINÁ Beauty & Accessories"
             className="h-16 w-16 rounded-full object-cover border border-rose-gold/25 bg-blush-200"
           />

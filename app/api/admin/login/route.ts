@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 import {
   ADMIN_SESSION_COOKIE,
   ADMIN_SESSION_MAX_AGE_SECONDS,
@@ -11,6 +12,8 @@ import {
   recordRateLimitHit,
   resetRateLimit,
 } from '@/lib/rateLimit';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { getSupabasePublicConfig } from '@/lib/supabase/config';
 
 const MAX_ATTEMPTS = 4;
 const BLOCK_MINUTES = 10;
@@ -37,60 +40,47 @@ async function authenticateWithSupabase(
   email: string,
   password: string
 ): Promise<{ ok: true; userId: string; email: string } | { ok: false }> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim().replace(/\/+$/, '');
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !anonKey || !serviceRoleKey) {
+  const pubCfg = getSupabasePublicConfig();
+  const adminClient = createAdminSupabaseClient();
+  if (!pubCfg || !adminClient) {
     return { ok: false };
   }
 
-  const authRes = await fetch(`${url}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: anonKey,
+  const anonClient = createClient(pubCfg.url, pubCfg.anonKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
     },
-    body: JSON.stringify({ email, password }),
-    cache: 'no-store',
   });
 
-  if (!authRes.ok) {
+  const { data, error } = await anonClient.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (error || !data.user) {
     return { ok: false };
   }
 
-  const authData = (await authRes.json()) as {
-    user?: { id?: string; email?: string };
-  };
-  const userId = authData.user?.id;
-  if (!userId) {
-    return { ok: false };
-  }
+  // Valida profiles.role in ('admin', 'assistant') via service_role
+  const { data: profile, error: profileError } = await adminClient
+    .from('profiles')
+    .select('role')
+    .eq('id', data.user.id)
+    .maybeSingle();
 
-  // Confirma papel 'admin' na tabela profiles via service_role
-  const profileRes = await fetch(
-    `${url}/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=role`,
-    {
-      headers: {
-        apikey: serviceRoleKey,
-        Authorization: `Bearer ${serviceRoleKey}`,
-      },
-      cache: 'no-store',
-    }
-  );
-
-  if (!profileRes.ok) {
-    return { ok: false };
-  }
-
-  const rows = (await profileRes.json()) as Array<{ role?: string }>;
-  if (!rows[0] || rows[0].role !== 'admin') {
+  if (
+    profileError ||
+    !profile ||
+    (profile.role !== 'admin' && profile.role !== 'assistant')
+  ) {
     return { ok: false };
   }
 
   return {
     ok: true,
-    userId,
-    email: authData.user?.email ?? email,
+    userId: data.user.id,
+    email: data.user.email ?? email,
   };
 }
 
@@ -149,9 +139,7 @@ export async function POST(request: Request) {
   }
 
   const hasSupabase =
-    Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
-    Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
-    Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    Boolean(getSupabasePublicConfig()) && Boolean(createAdminSupabaseClient());
 
   let authUser: { userId: string; email: string } | null = null;
 

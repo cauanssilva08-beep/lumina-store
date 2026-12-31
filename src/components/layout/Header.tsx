@@ -31,8 +31,8 @@ export function Header() {
   } = useLuminaStore();
 
   const [scrolled, setScrolled] = useState(false);
-  const [logoSrc, setLogoSrc] = useState<'/logo-lumina.PNG' | null>(
-    '/logo-lumina.PNG'
+  const [logoSrc, setLogoSrc] = useState<'/logo-lumina.png' | null>(
+    '/logo-lumina.png'
   );
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

@@ -31,6 +31,36 @@ import {
   StoreSettings,
 } from '@/types/lumina';
 import { digitsOnly, generateOrderCode, normalizeText, slugify } from '@/lib/format';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
+import {
+  createAdminProductRemote,
+  deleteAdminProductRemote,
+  fetchAdminProducts,
+  fetchPublicProducts,
+  updateAdminProductRemote,
+} from '@/services/productsService';
+import {
+  fetchAdminOrders,
+  updateAdminOrderStatusRemote,
+} from '@/services/ordersService';
+import {
+  deleteAdminReviewRemote,
+  fetchAdminReviews,
+  fetchApprovedReviews,
+  replyAdminReviewRemote,
+  submitReviewRemote,
+  updateAdminReviewStatusRemote,
+} from '@/services/reviewsService';
+import {
+  deleteAdminCouponRemote,
+  fetchActiveCoupons,
+  fetchAdminCoupons,
+  fetchAdminSettings,
+  fetchPublicStoreSettings,
+  saveAdminSettingsRemote,
+  toggleAdminCouponRemote,
+  upsertAdminCouponRemote,
+} from '@/services/settingsService';
 
 const STORAGE_KEY = 'lumina_store_v1';
 
@@ -85,6 +115,8 @@ interface PersistedState {
 
 interface LuminaStoreContextValue {
   hydrated: boolean;
+  supabaseEnabled: boolean;
+  refreshAdminData: () => Promise<void>;
   products: Product[];
   cart: CartItem[];
   cartNotes: string;
@@ -142,7 +174,11 @@ interface LuminaStoreContextValue {
   anonymizeAndDeleteCustomerData: () => { ordersAnonymized: number };
 
   // Orders
-  createOrder: (input: CreateOrderInput, idempotencyKey: string) => CreateOrderResult | null;
+  createOrder: (
+    input: CreateOrderInput,
+    idempotencyKey: string,
+    serverOverride?: { id: string; code: string; estimatedTotal?: number }
+  ) => CreateOrderResult | null;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
 
   // Admin: Products
@@ -193,6 +229,7 @@ function makeId(prefix: string): string {
 
 export function LuminaStoreProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
+  const supabaseEnabled = isSupabaseConfigured();
 
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -287,6 +324,54 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
     appliedCouponCode,
     idempotencyMap,
   ]);
+
+  // Sincronização inicial da vitrine com Supabase quando configurado
+  useEffect(() => {
+    if (!hydrated || !supabaseEnabled) return;
+    let active = true;
+    (async () => {
+      const [remoteProducts, remoteReviews, remoteSettings, remoteCoupons] =
+        await Promise.all([
+          fetchPublicProducts(),
+          fetchApprovedReviews(),
+          fetchPublicStoreSettings(),
+          fetchActiveCoupons(),
+        ]);
+      if (!active) return;
+      if (remoteProducts && remoteProducts.length > 0) {
+        setProducts(remoteProducts);
+      }
+      if (remoteReviews) {
+        setReviews(remoteReviews);
+      }
+      if (remoteSettings) {
+        setStoreSettings((prev) => ({ ...prev, ...remoteSettings }));
+      }
+      if (remoteCoupons) {
+        setCoupons(remoteCoupons);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [hydrated, supabaseEnabled]);
+
+  const refreshAdminData = useCallback(async () => {
+    if (!supabaseEnabled) return;
+    const [remoteProducts, remoteOrders, remoteReviews, remoteSettings, remoteCoupons] =
+      await Promise.all([
+        fetchAdminProducts(),
+        fetchAdminOrders(),
+        fetchAdminReviews(),
+        fetchAdminSettings(),
+        fetchAdminCoupons(),
+      ]);
+    if (remoteProducts) setProducts(remoteProducts);
+    if (remoteOrders) setOrders(remoteOrders);
+    if (remoteReviews) setReviews(remoteReviews);
+    if (remoteSettings) setStoreSettings(remoteSettings);
+    if (remoteCoupons) setCoupons(remoteCoupons);
+  }, [supabaseEnabled]);
 
   // Limpa timer de toast ao desmontar
   useEffect(() => {
@@ -680,7 +765,11 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
   }, [customerSession, showToast]);
 
   const createOrder = useCallback(
-    (input: CreateOrderInput, idempotencyKey: string): CreateOrderResult | null => {
+    (
+      input: CreateOrderInput,
+      idempotencyKey: string,
+      serverOverride?: { id: string; code: string; estimatedTotal?: number }
+    ): CreateOrderResult | null => {
       const normalizedKey = idempotencyKey.trim();
       if (normalizedKey) {
         const existingOrderId = idempotencyRef.current[normalizedKey];
@@ -739,8 +828,8 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       );
 
       const newOrder: Order = {
-        id: makeId('ord'),
-        code: generateOrderCode(),
+        id: serverOverride?.id ?? makeId('ord'),
+        code: serverOverride?.code ?? generateOrderCode(),
         customerName: input.customerName.trim(),
         customerWhatsapp: input.customerWhatsapp.trim(),
         whatsappConsent: input.whatsappConsent,
@@ -751,7 +840,10 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
         subtotal,
         discountAmount,
         deliveryFee,
-        estimatedTotal,
+        estimatedTotal:
+          typeof serverOverride?.estimatedTotal === 'number'
+            ? serverOverride.estimatedTotal
+            : estimatedTotal,
         notes: input.notes?.trim() || undefined,
         status: 'novo',
         items,
@@ -781,9 +873,12 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       setOrders((prev) =>
         prev.map((order) => (order.id === orderId ? { ...order, status } : order))
       );
+      if (supabaseEnabled) {
+        void updateAdminOrderStatusRemote(orderId, status);
+      }
       showToast('Status do pedido atualizado.', 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   // Admin: Products
@@ -795,10 +890,20 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
         slug: data.slug ?? slugify(data.name),
       };
       setProducts((prev) => [next, ...prev]);
+      if (supabaseEnabled) {
+        const tempId = next.id;
+        void createAdminProductRemote(next).then((saved) => {
+          if (saved) {
+            setProducts((prev) =>
+              prev.map((item) => (item.id === tempId ? saved : item))
+            );
+          }
+        });
+      }
       showToast(`Produto "${next.name}" criado.`, 'success');
       return next;
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const updateProduct = useCallback(
@@ -806,9 +911,12 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       setProducts((prev) =>
         prev.map((product) => (product.id === productId ? { ...product, ...partial } : product))
       );
+      if (supabaseEnabled) {
+        void updateAdminProductRemote(productId, partial);
+      }
       showToast('Produto atualizado.', 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const deleteProduct = useCallback(
@@ -816,9 +924,12 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       setProducts((prev) => prev.filter((p) => p.id !== productId));
       setCart((prev) => prev.filter((item) => item.productId !== productId));
       setFavorites((prev) => prev.filter((id) => id !== productId));
+      if (supabaseEnabled) {
+        void deleteAdminProductRemote(productId);
+      }
       showToast('Produto removido do catálogo.', 'info');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const duplicateProduct = useCallback(
@@ -855,9 +966,25 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
           return { ...product, stock: safeStock };
         })
       );
+      if (supabaseEnabled) {
+        const current = products.find((p) => p.id === productId);
+        if (current) {
+          if (variantId && current.variants.length > 0) {
+            const variants = current.variants.map((v) =>
+              v.id === variantId ? { ...v, stock: safeStock } : v
+            );
+            void updateAdminProductRemote(productId, {
+              variants,
+              stock: variants.reduce((sum, v) => sum + v.stock, 0),
+            });
+          } else {
+            void updateAdminProductRemote(productId, { stock: safeStock });
+          }
+        }
+      }
       showToast('Estoque atualizado.', 'success');
     },
-    [showToast]
+    [products, supabaseEnabled, showToast]
   );
 
   // Reviews
@@ -870,10 +997,27 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
         createdAt: new Date().toISOString(),
       };
       setReviews((prev) => [next, ...prev]);
+      if (supabaseEnabled) {
+        const tempId = next.id;
+        void submitReviewRemote({
+          productId: next.productId ?? null,
+          authorName: next.authorName,
+          rating: next.rating,
+          title: next.title,
+          comment: next.comment,
+          isVerifiedPurchase: next.isVerifiedPurchase,
+        }).then((saved) => {
+          if (saved) {
+            setReviews((prev) =>
+              prev.map((r) => (r.id === tempId ? saved : r))
+            );
+          }
+        });
+      }
       showToast('Avaliação enviada para moderação.', 'success');
       return next;
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const updateReviewStatus = useCallback(
@@ -881,9 +1025,12 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       setReviews((prev) =>
         prev.map((r) => (r.id === reviewId ? { ...r, status } : r))
       );
+      if (supabaseEnabled) {
+        void updateAdminReviewStatusRemote(reviewId, status);
+      }
       showToast(`Avaliação marcada como ${status}.`, 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const replyToReview = useCallback(
@@ -891,17 +1038,23 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       setReviews((prev) =>
         prev.map((r) => (r.id === reviewId ? { ...r, storeReply: reply.trim() || null } : r))
       );
+      if (supabaseEnabled) {
+        void replyAdminReviewRemote(reviewId, reply);
+      }
       showToast('Resposta da loja salva.', 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const deleteReview = useCallback(
     (reviewId: string) => {
       setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      if (supabaseEnabled) {
+        void deleteAdminReviewRemote(reviewId);
+      }
       showToast('Avaliação removida.', 'info');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   // Coupons
@@ -918,20 +1071,28 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
         }
         return [...prev, { ...coupon, code: normalizedCode }];
       });
+      if (supabaseEnabled) {
+        void upsertAdminCouponRemote({ ...coupon, code: normalizedCode });
+      }
       showToast(`Cupom ${normalizedCode} salvo.`, 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const toggleCoupon = useCallback(
     (code: string) => {
       const normalized = code.toUpperCase();
+      const target = coupons.find((c) => c.code.toUpperCase() === normalized);
+      const nextActive = target ? !target.isActive : false;
       setCoupons((prev) =>
         prev.map((c) => (c.code.toUpperCase() === normalized ? { ...c, isActive: !c.isActive } : c))
       );
+      if (supabaseEnabled && target) {
+        void toggleAdminCouponRemote(normalized, nextActive);
+      }
       showToast('Status do cupom alterado.', 'info');
     },
-    [showToast]
+    [coupons, supabaseEnabled, showToast]
   );
 
   const deleteCoupon = useCallback(
@@ -939,18 +1100,24 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       const normalized = code.toUpperCase();
       setCoupons((prev) => prev.filter((c) => c.code.toUpperCase() !== normalized));
       setAppliedCouponCode((curr) => (curr?.toUpperCase() === normalized ? null : curr));
+      if (supabaseEnabled) {
+        void deleteAdminCouponRemote(normalized);
+      }
       showToast(`Cupom ${normalized} removido.`, 'info');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   // Store Settings
   const updateStoreSettings = useCallback(
     (partial: Partial<StoreSettings>) => {
       setStoreSettings((prev) => ({ ...prev, ...partial }));
+      if (supabaseEnabled) {
+        void saveAdminSettingsRemote(partial);
+      }
       showToast('Configurações da loja atualizadas.', 'success');
     },
-    [showToast]
+    [supabaseEnabled, showToast]
   );
 
   const resetDemoData = useCallback(() => {
@@ -978,6 +1145,8 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
   const value = useMemo<LuminaStoreContextValue>(
     () => ({
       hydrated,
+      supabaseEnabled,
+      refreshAdminData,
       products,
       cart,
       cartNotes,
@@ -1037,6 +1206,8 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
     }),
     [
       hydrated,
+      supabaseEnabled,
+      refreshAdminData,
       products,
       cart,
       cartNotes,

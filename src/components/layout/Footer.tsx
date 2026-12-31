@@ -52,12 +52,14 @@ export function Footer() {
                 </span>
               )}
             </div>
-            <div className="pt-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/35 bg-gold-light/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-gold-light">
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                Protótipo demonstrativo
-              </span>
-            </div>
+            {storeSettings.demoMode && (
+              <div className="pt-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/35 bg-gold-light/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-gold-light">
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  Protótipo demonstrativo
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Navegação */}
@@ -152,8 +154,10 @@ export function Footer() {
         {/* Rodapé inferior */}
         <div className="mt-12 flex flex-col gap-3 border-t border-pearl/12 pt-6 text-xs text-blush-100/70 sm:flex-row sm:items-center sm:justify-between">
           <p>
-            © {new Date().getFullYear()} {storeSettings.name}. Preços, políticas e
-            avaliações demonstrativos até confirmação da loja.
+            © {new Date().getFullYear()} {storeSettings.name}.
+            {storeSettings.demoMode
+              ? ' Preços, políticas e avaliações demonstrativos até confirmação da loja.'
+              : ' Todos os direitos reservados.'}
           </p>
           <div className="flex flex-wrap items-center gap-4">
             <Link href="/privacidade" className="hover:text-pearl transition-colors">
