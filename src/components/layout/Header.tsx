@@ -31,8 +31,8 @@ export function Header() {
   } = useLuminaStore();
 
   const [scrolled, setScrolled] = useState(false);
-  const [logoSrc, setLogoSrc] = useState<'/logo-lumina.png' | '/logo-lumina.PNG' | null>(
-    '/logo-lumina.png'
+  const [logoSrc, setLogoSrc] = useState<'/logo-lumina.PNG' | null>(
+    '/logo-lumina.PNG'
   );
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -152,11 +152,7 @@ export function Header() {
   };
 
   const handleLogoError = () => {
-    if (logoSrc === '/logo-lumina.png') {
-      setLogoSrc('/logo-lumina.PNG');
-    } else {
-      setLogoSrc(null);
-    }
+    setLogoSrc(null);
   };
 
   const navLinkClass = (active: boolean) =>

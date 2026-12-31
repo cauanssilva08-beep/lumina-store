@@ -72,6 +72,7 @@ export interface CreateOrderResult {
 interface PersistedState {
   products: Product[];
   cart: CartItem[];
+  cartNotes: string;
   favorites: string[];
   customerSession: CustomerSession | null;
   orders: Order[];
@@ -86,6 +87,7 @@ interface LuminaStoreContextValue {
   hydrated: boolean;
   products: Product[];
   cart: CartItem[];
+  cartNotes: string;
   favorites: string[];
   customerSession: CustomerSession | null;
   orders: Order[];
@@ -125,6 +127,7 @@ interface LuminaStoreContextValue {
   undoRemoveFromCart: () => void;
   clearLastRemoved: () => void;
   clearCart: () => void;
+  setCartNotes: (notes: string) => void;
   applyCoupon: (code: string) => { ok: boolean; message: string };
   removeCoupon: () => void;
 
@@ -192,6 +195,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
 
   const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartNotes, setCartNotesState] = useState<string>('');
   const [favorites, setFavorites] = useState<string[]>([]);
   const [customerSession, setCustomerSession] = useState<CustomerSession | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -223,6 +227,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
           setProducts(parsed.products);
         }
         if (Array.isArray(parsed.cart)) setCart(parsed.cart);
+        if (typeof parsed.cartNotes === 'string') setCartNotesState(parsed.cartNotes);
         if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
         if (parsed.customerSession !== undefined) setCustomerSession(parsed.customerSession);
         if (Array.isArray(parsed.orders)) setOrders(parsed.orders);
@@ -253,6 +258,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       const snapshot: PersistedState = {
         products,
         cart,
+        cartNotes,
         favorites,
         customerSession,
         orders,
@@ -270,6 +276,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
     hydrated,
     products,
     cart,
+    cartNotes,
     favorites,
     customerSession,
     orders,
@@ -525,6 +532,11 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
   const clearCart = useCallback(() => {
     setCart([]);
     setAppliedCouponCode(null);
+    setCartNotesState('');
+  }, []);
+
+  const setCartNotes = useCallback((notes: string) => {
+    setCartNotesState(notes);
   }, []);
 
   const applyCoupon = useCallback(
@@ -691,6 +703,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       }
       setCart([]);
       setAppliedCouponCode(null);
+      setCartNotesState('');
       setCartDrawerOpen(false);
       showToast(`Pedido ${newOrder.code} enviado com sucesso!`, 'success');
       return { order: newOrder, duplicate: false };
@@ -878,6 +891,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
   const resetDemoData = useCallback(() => {
     setProducts(DEMO_PRODUCTS);
     setCart([]);
+    setCartNotesState('');
     setFavorites([]);
     setCustomerSession(null);
     setOrders([]);
@@ -901,6 +915,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       hydrated,
       products,
       cart,
+      cartNotes,
       favorites,
       customerSession,
       orders,
@@ -927,6 +942,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       undoRemoveFromCart,
       clearLastRemoved,
       clearCart,
+      setCartNotes,
       applyCoupon,
       removeCoupon,
       toggleFavorite,
@@ -957,6 +973,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       hydrated,
       products,
       cart,
+      cartNotes,
       favorites,
       customerSession,
       orders,
@@ -982,6 +999,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       undoRemoveFromCart,
       clearLastRemoved,
       clearCart,
+      setCartNotes,
       applyCoupon,
       removeCoupon,
       toggleFavorite,

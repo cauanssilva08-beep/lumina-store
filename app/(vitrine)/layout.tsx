@@ -11,10 +11,10 @@ export default function VitrineLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <div className="flex min-h-screen flex-col bg-blush-50 text-ink">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-blush-50 text-ink">
       <AnnouncementBar />
       <Header />
-      <main className="flex-1">{children}</main>
+      <main className="flex-1 min-w-0 overflow-x-clip">{children}</main>
       <Footer />
       <CartDrawer />
       <MobileBottomNav />
