@@ -30,7 +30,7 @@ import {
   ReviewStatus,
   StoreSettings,
 } from '@/types/lumina';
-import { generateOrderCode, slugify } from '@/lib/format';
+import { digitsOnly, generateOrderCode, normalizeText, slugify } from '@/lib/format';
 
 const STORAGE_KEY = 'lumina_store_v1';
 
@@ -139,6 +139,7 @@ interface LuminaStoreContextValue {
   loginCustomer: (session: CustomerSession) => void;
   updateCustomerSession: (partial: Partial<CustomerSession>) => void;
   logoutCustomer: () => void;
+  anonymizeAndDeleteCustomerData: () => { ordersAnonymized: number };
 
   // Orders
   createOrder: (input: CreateOrderInput, idempotencyKey: string) => CreateOrderResult | null;
@@ -614,6 +615,70 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
     showToast('Você saiu da sua conta.', 'info');
   }, [showToast]);
 
+  const anonymizeAndDeleteCustomerData = useCallback((): {
+    ordersAnonymized: number;
+  } => {
+    if (!customerSession) return { ordersAnonymized: 0 };
+    const targetDigits = digitsOnly(customerSession.whatsapp);
+    const targetName = normalizeText(customerSession.fullName);
+
+    let ordersAnonymized = 0;
+    setOrders((prev) =>
+      prev.map((order) => {
+        if (digitsOnly(order.customerWhatsapp) === targetDigits) {
+          ordersAnonymized += 1;
+          return {
+            ...order,
+            customerName: 'Conta excluída (LGPD)',
+            customerWhatsapp: 'REMOVIDO',
+            address: null,
+            notes: undefined,
+            whatsappConsent: false,
+          };
+        }
+        return order;
+      })
+    );
+
+    setReviews((prev) =>
+      prev.map((rev) => {
+        if (!rev.isDemo && normalizeText(rev.authorName) === targetName) {
+          return {
+            ...rev,
+            authorName: 'Cliente LUMINÁ',
+            photoUrl: null,
+          };
+        }
+        return rev;
+      })
+    );
+
+    try {
+      const raw = window.localStorage.getItem('lumina_club_members');
+      if (raw) {
+        const list = JSON.parse(raw) as Array<{ whatsapp?: string }>;
+        const filtered = list.filter(
+          (entry) => digitsOnly(entry.whatsapp ?? '') !== targetDigits
+        );
+        window.localStorage.setItem(
+          'lumina_club_members',
+          JSON.stringify(filtered)
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    setFavorites([]);
+    setCartNotesState('');
+    setCustomerSession(null);
+    showToast(
+      'Conta excluída e dados pessoais anonimizados conforme a LGPD.',
+      'success'
+    );
+    return { ordersAnonymized };
+  }, [customerSession, showToast]);
+
   const createOrder = useCallback(
     (input: CreateOrderInput, idempotencyKey: string): CreateOrderResult | null => {
       const normalizedKey = idempotencyKey.trim();
@@ -950,6 +1015,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       loginCustomer,
       updateCustomerSession,
       logoutCustomer,
+      anonymizeAndDeleteCustomerData,
       createOrder,
       updateOrderStatus,
       addProduct,
@@ -1007,6 +1073,7 @@ export function LuminaStoreProvider({ children }: { children: React.ReactNode })
       loginCustomer,
       updateCustomerSession,
       logoutCustomer,
+      anonymizeAndDeleteCustomerData,
       createOrder,
       updateOrderStatus,
       addProduct,

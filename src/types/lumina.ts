@@ -142,6 +142,7 @@ export interface StoreSettings {
   name: string;
   instagram: string;
   whatsapp: string;
+  hidePublicWhatsapp: boolean;
   city: string;
   businessHours: string;
   announcementText: string;

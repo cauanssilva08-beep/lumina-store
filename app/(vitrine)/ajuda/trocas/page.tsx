@@ -33,8 +33,19 @@ export default function TrocasPage() {
             confirmar seu pedido com a loja.
           </p>
           <p>
-            Caso receba algum item com avaria ou divergência, fale com a nossa
-            equipe pelo WhatsApp (<strong>{storeSettings.whatsapp}</strong>)
+            Caso receba algum item com avaria ou divergência,{' '}
+            {storeSettings.hidePublicWhatsapp ? (
+              <>
+                envie uma mensagem pelo nosso Instagram oficial (
+                <strong>{storeSettings.instagram}</strong>) ou responda a
+                conversa do seu pedido no WhatsApp
+              </>
+            ) : (
+              <>
+                fale com a nossa equipe pelo WhatsApp (
+                <strong>{storeSettings.whatsapp}</strong>)
+              </>
+            )}{' '}
             informando o código do seu pedido (<code>LUM-XXXX</code>).
           </p>
         </div>

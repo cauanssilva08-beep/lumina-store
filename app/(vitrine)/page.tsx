@@ -18,7 +18,7 @@ import { FaqAccordion, FaqItem } from '@/components/home/FaqAccordion';
 import { ClubSection } from '@/components/home/ClubSection';
 import { ProductCard } from '@/components/product/ProductCard';
 import { useLuminaStore } from '@/context/LuminaStoreContext';
-import { cn, formatDateBR } from '@/lib/format';
+import { cn, formatDateBR, formatPublicAuthorName } from '@/lib/format';
 
 export default function HomePage() {
   const { products, reviews, storeSettings } = useLuminaStore();
@@ -320,7 +320,7 @@ export default function HomePage() {
                     <div className="mt-4 border-t border-rose-gold/12 pt-3 flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-ink truncate">
-                          {review.authorName}
+                          {formatPublicAuthorName(review.authorName)}
                         </p>
                         {product && (
                           <Link

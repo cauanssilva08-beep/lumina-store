@@ -51,6 +51,22 @@ export function formatDateBR(iso: string): string {
   }
 }
 
+export function formatPublicAuthorName(fullName: string): string {
+  const cleaned = fullName.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return 'Cliente LUMINÁ';
+  if (
+    cleaned.toLowerCase() === 'cliente luminá' ||
+    cleaned.toLowerCase() === 'cliente lumina'
+  ) {
+    return 'Cliente LUMINÁ';
+  }
+  const parts = cleaned.split(' ');
+  if (parts.length === 1) return parts[0];
+  const last = parts[parts.length - 1];
+  const initial = last.replace(/[^A-Za-zÀ-ÖØ-öø-ÿ]/g, '').charAt(0).toUpperCase();
+  return initial ? `${parts[0]} ${initial}.` : parts[0];
+}
+
 export function generateOrderCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
   const year = new Date().getFullYear().toString().slice(-2);

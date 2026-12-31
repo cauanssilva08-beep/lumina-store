@@ -4,6 +4,7 @@ export const STORE_SETTINGS_DEFAULT: StoreSettings = {
   name: 'LUMINÁ Beauty & Accessories',
   instagram: '@llumina.beautyy',
   whatsapp: '[CONFIRMAR]',
+  hidePublicWhatsapp: true,
   city: '[CONFIRMAR]',
   businessHours: '[CONFIRMAR]',
   announcementText: 'Um toque de magia em cada detalhe',

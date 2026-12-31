@@ -40,10 +40,17 @@ export function Footer() {
                 <Instagram className="h-3.5 w-3.5 text-gold-light" aria-hidden="true" />
                 {instagramHandle}
               </a>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/25 bg-pearl/5 px-3.5 py-2 text-xs font-medium text-blush-100/90">
-                <MessageCircle className="h-3.5 w-3.5 text-gold-light" aria-hidden="true" />
-                WhatsApp: {storeSettings.whatsapp}
-              </span>
+              {storeSettings.hidePublicWhatsapp ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/25 bg-pearl/5 px-3.5 py-2 text-xs font-medium text-blush-100/90">
+                  <MessageCircle className="h-3.5 w-3.5 text-gold-light" aria-hidden="true" />
+                  Atendimento via pedido no site
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/25 bg-pearl/5 px-3.5 py-2 text-xs font-medium text-blush-100/90">
+                  <MessageCircle className="h-3.5 w-3.5 text-gold-light" aria-hidden="true" />
+                  WhatsApp: {storeSettings.whatsapp}
+                </span>
+              )}
             </div>
             <div className="pt-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-gold-light/35 bg-gold-light/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-gold-light">
@@ -155,13 +162,15 @@ export function Footer() {
             <Link href="/termos" className="hover:text-pearl transition-colors">
               Termos
             </Link>
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1 rounded-full border border-pearl/15 px-3 py-1 text-[11px] font-semibold text-blush-100/75 transition-colors hover:border-gold-light/40 hover:text-pearl"
-            >
-              <ShieldCheck className="h-3 w-3 text-gold-light" aria-hidden="true" />
-              Área da lojista
-            </Link>
+            {process.env.NODE_ENV === 'development' && storeSettings.demoMode && (
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1 rounded-full border border-pearl/15 px-3 py-1 text-[11px] font-semibold text-blush-100/75 transition-colors hover:border-gold-light/40 hover:text-pearl"
+              >
+                <ShieldCheck className="h-3 w-3 text-gold-light" aria-hidden="true" />
+                Área da lojista
+              </Link>
+            )}
           </div>
         </div>
       </div>

@@ -2,10 +2,11 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   ExternalLink,
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquareHeart,
   Package,
@@ -34,8 +35,31 @@ export default function AdminLayout({
   children: React.ReactNode;
 }>) {
   const pathname = usePathname();
-  const { resetDemoData } = useLuminaStore();
+  const router = useRouter();
+  const { resetDemoData, orders, reviews, hydrated } = useLuminaStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/admin/logout', { method: 'POST' });
+    } finally {
+      router.replace('/admin/login');
+      router.refresh();
+    }
+  };
+
+  if (pathname === '/admin/login') {
+    return <>{children}</>;
+  }
+
+  const pendingOrdersCount = hydrated
+    ? orders.filter(
+        (o) => o.status === 'novo' || o.status === 'aguardando_contato'
+      ).length
+    : 0;
+  const pendingReviewsCount = hydrated
+    ? reviews.filter((r) => r.status === 'pendente').length
+    : 0;
 
   const handleReset = () => {
     if (
@@ -72,7 +96,17 @@ export default function AdminLayout({
               className={cn('h-4 w-4 shrink-0', active ? 'text-rose-500' : 'text-rose-gold')}
               aria-hidden="true"
             />
-            <span>{item.label}</span>
+            <span className="flex-1 truncate">{item.label}</span>
+            {item.href === '/admin/pedidos' && pendingOrdersCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-extrabold text-pearl">
+                {pendingOrdersCount}
+              </span>
+            )}
+            {item.href === '/admin/avaliacoes' && pendingReviewsCount > 0 && (
+              <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-extrabold text-warning">
+                {pendingReviewsCount}
+              </span>
+            )}
           </Link>
         );
       })}
@@ -80,7 +114,7 @@ export default function AdminLayout({
   );
 
   return (
-    <div className="min-h-screen bg-blush-50 text-ink lg:flex">
+    <div className="min-h-screen overflow-x-clip bg-blush-50 text-ink lg:flex">
       {/* Sidebar Desktop */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col border-r border-rose-gold/15 bg-pearl">
         <div className="flex h-[72px] items-center justify-between border-b border-rose-gold/12 px-5">
@@ -113,6 +147,14 @@ export default function AdminLayout({
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Resetar demo
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-danger/25 text-xs font-bold text-danger transition-colors hover:bg-danger/10 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Sair
           </button>
         </div>
       </aside>
@@ -171,6 +213,17 @@ export default function AdminLayout({
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 Resetar demo
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  handleLogout();
+                }}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-danger/25 text-xs font-bold text-danger cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Sair
+              </button>
             </div>
           </aside>
         </div>
@@ -188,9 +241,10 @@ export default function AdminLayout({
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
-            <div className="inline-flex items-center gap-2 rounded-full bg-blush-100 px-3 py-1.5 text-[11px] font-semibold text-ink-soft lumina-border-rose-soft">
+            <div className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full bg-blush-100 px-3 py-1.5 text-[11px] font-semibold text-ink-soft lumina-border-rose-soft">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-              <span className="truncate">
+              <span className="sm:hidden truncate">Modo Demo</span>
+              <span className="hidden sm:inline truncate">
                 Modo Demo — na versão final protegido por login da lojista
               </span>
             </div>
@@ -207,15 +261,25 @@ export default function AdminLayout({
             </button>
             <Link
               href="/"
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-plum px-4 text-xs font-bold text-pearl transition-colors hover:bg-ink"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-plum px-3.5 text-xs font-bold text-pearl transition-colors hover:bg-ink"
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              Ver Vitrine
+              <span className="hidden sm:inline">Ver Vitrine</span>
+              <span className="sm:hidden">Vitrine</span>
             </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Sair do painel"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-danger/25 px-3 text-xs font-bold text-danger transition-colors hover:bg-danger/10 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sair</span>
+            </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );

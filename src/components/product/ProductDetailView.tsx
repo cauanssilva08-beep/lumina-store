@@ -20,7 +20,7 @@ import {
 import { useLuminaStore } from '@/context/LuminaStoreContext';
 import { ProductCard } from '@/components/product/ProductCard';
 import { flyToBag } from '@/lib/flyToBag';
-import { cn, digitsOnly, formatBRL, formatDateBR } from '@/lib/format';
+import { cn, digitsOnly, formatBRL, formatDateBR, formatPublicAuthorName } from '@/lib/format';
 
 interface ProductDetailViewProps {
   slug: string;
@@ -705,7 +705,7 @@ export function ProductDetailView({ slug }: ProductDetailViewProps) {
                         {rev.comment}
                       </p>
                       <p className="text-[11px] font-semibold text-ink-soft/80">
-                        {rev.authorName} · {formatDateBR(rev.createdAt)}
+                        {formatPublicAuthorName(rev.authorName)} · {formatDateBR(rev.createdAt)}
                       </p>
                       {rev.storeReply && (
                         <div className="rounded-2xl bg-blush-50 px-4 py-3 text-xs text-ink lumina-border-rose-soft">

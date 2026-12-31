@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { BadgeCheck, Star } from 'lucide-react';
 import { useLuminaStore } from '@/context/LuminaStoreContext';
-import { cn, digitsOnly, formatDateBR } from '@/lib/format';
+import { cn, digitsOnly, formatDateBR, formatPublicAuthorName } from '@/lib/format';
 
 export default function FeedbacksPage() {
   const {
@@ -291,7 +291,7 @@ export default function FeedbacksPage() {
                       <div className="border-t border-rose-gold/12 pt-3 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-ink truncate">
-                            {rev.authorName}
+                            {formatPublicAuthorName(rev.authorName)}
                           </p>
                           {prod ? (
                             <Link

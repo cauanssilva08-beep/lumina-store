@@ -32,14 +32,29 @@ export default function ContatoPage() {
               <MessageCircle className="h-5 w-5" aria-hidden="true" />
             </span>
             <h2 className="text-sm font-extrabold uppercase tracking-wider text-ink">
-              WhatsApp oficial
+              Atendimento no WhatsApp
             </h2>
-            <p className="text-base font-bold text-plum">
-              {storeSettings.whatsapp}
-            </p>
-            <p className="text-xs text-ink-soft">
-              Após enviar um pedido no site, nós também chamamos você por lá.
-            </p>
+            {storeSettings.hidePublicWhatsapp ? (
+              <>
+                <p className="text-sm font-bold text-plum">
+                  Monte seu pedido pelo site
+                </p>
+                <p className="text-xs text-ink-soft">
+                  Para proteger sua privacidade e a da loja, você envia sua
+                  solicitação pelo catálogo e nossa equipe chama você
+                  diretamente no WhatsApp informado.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-base font-bold text-plum">
+                  {storeSettings.whatsapp}
+                </p>
+                <p className="text-xs text-ink-soft">
+                  Após enviar um pedido no site, nós também chamamos você por lá.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="lumina-card p-6 space-y-2">

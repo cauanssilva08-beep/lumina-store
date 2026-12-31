@@ -4,12 +4,16 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   BadgeCheck,
+  Download,
   Heart,
   LogOut,
   Package,
   RefreshCw,
+  ShieldAlert,
   Star,
+  Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { useLuminaStore } from '@/context/LuminaStoreContext';
 import { ProductCard } from '@/components/product/ProductCard';
@@ -40,11 +44,18 @@ export function AccountView({ initialTab = 'pedidos' }: AccountViewProps) {
     customerSession,
     updateCustomerSession,
     logoutCustomer,
+    anonymizeAndDeleteCustomerData,
     addToCart,
     setCartDrawerOpen,
     addReview,
     showToast,
   } = useLuminaStore();
+
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [accountDeletedNotice, setAccountDeletedNotice] = useState<string | null>(null);
 
   const [tab, setTab] = useState<AccountTab>(initialTab);
   const [nameDraft, setNameDraft] = useState(customerSession?.fullName ?? '');
@@ -160,6 +171,109 @@ export function AccountView({ initialTab = 'pedidos' }: AccountViewProps) {
     showToast('Seus dados foram atualizados!', 'success');
   };
 
+  const handleExportMyData = async () => {
+    if (!customerSession) return;
+    // Chama endpoint LGPD (preparado para Supabase na Etapa 5)
+    try {
+      await fetch('/api/account/export', { method: 'POST' });
+    } catch {
+      // Prossegue com exportação local no modo demo
+    }
+
+    const addresses = customerOrders
+      .filter((o) => o.deliveryType === 'entrega' && o.address)
+      .map((o) => ({
+        orderCode: o.code,
+        ...o.address,
+      }));
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      source: 'LUMINÁ Beauty & Accessories (LGPD)',
+      profile: {
+        fullName: customerSession.fullName,
+        whatsapp: customerSession.whatsapp,
+        verified: customerSession.verified,
+        marketingOptIn: customerSession.marketingOptIn,
+      },
+      addresses,
+      favorites: favoriteProducts.map((p) => ({
+        id: p.id,
+        name: p.name,
+        brand: p.brand,
+        slug: p.slug,
+      })),
+      orders: customerOrders.map((o) => ({
+        code: o.code,
+        status: o.status,
+        createdAt: o.createdAt,
+        deliveryType: o.deliveryType,
+        address: o.address ?? null,
+        paymentPreference: o.paymentPreference,
+        subtotal: o.subtotal,
+        discountAmount: o.discountAmount,
+        estimatedTotal: o.estimatedTotal,
+        notes: o.notes ?? null,
+        items: o.items,
+      })),
+      reviews: customerReviews.map((r) => ({
+        productId: r.productId ?? null,
+        rating: r.rating,
+        title: r.title ?? null,
+        comment: r.comment,
+        status: r.status,
+        isVerifiedPurchase: r.isVerifiedPurchase,
+        createdAt: r.createdAt,
+      })),
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'meus-dados-lumina.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast('Arquivo meus-dados-lumina.json baixado!', 'success');
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (deleteConfirmText.trim() !== 'EXCLUIR') {
+      setDeleteError('Digite exatamente EXCLUIR em letras maiúsculas.');
+      return;
+    }
+    setDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch('/api/account/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'EXCLUIR' }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setDeleteError(data.error || 'Não foi possível concluir a exclusão.');
+        return;
+      }
+      const { ordersAnonymized } = anonymizeAndDeleteCustomerData();
+      setDeleteModalOpen(false);
+      setDeleteConfirmText('');
+      setAccountDeletedNotice(
+        ordersAnonymized > 0
+          ? `Sua conta foi excluída e ${ordersAnonymized} pedido(s) antigo(s) foram anonimizados (nome substituído por "Conta excluída (LGPD)", sem telefone nem endereço).`
+          : 'Sua conta e seus dados pessoais foram excluídos com sucesso.'
+      );
+    } catch {
+      setDeleteError('Falha ao processar exclusão. Tente novamente.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   if (!hydrated) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-16 text-sm text-ink-soft">
@@ -177,6 +291,11 @@ export function AccountView({ initialTab = 'pedidos' }: AccountViewProps) {
             <span className="mx-auto inline-flex h-16 w-16 items-center justify-center rounded-full bg-blush-100 text-rose-gold">
               <User className="h-7 w-7" aria-hidden="true" />
             </span>
+            {accountDeletedNotice && (
+              <div className="rounded-2xl bg-success/10 px-4 py-3 text-xs sm:text-sm font-semibold text-success">
+                {accountDeletedNotice}
+              </div>
+            )}
             <h1 className="font-serif text-4xl font-semibold text-ink">
               Minha Conta
             </h1>
@@ -638,70 +757,198 @@ export function AccountView({ initialTab = 'pedidos' }: AccountViewProps) {
 
         {/* Aba Meus Dados */}
         {tab === 'dados' && (
-          <div className="lumina-card-lg max-w-xl p-6 sm:p-8 space-y-6">
-            <h2 className="font-serif text-3xl font-semibold text-ink">
-              Meus Dados
-            </h2>
-            <form onSubmit={handleSaveData} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="account-name"
-                  className="mb-1 block text-xs font-bold uppercase tracking-wider text-ink-soft"
-                >
-                  Nome completo
-                </label>
-                <input
-                  id="account-name"
-                  type="text"
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  className="h-12 w-full rounded-full bg-blush-50 px-4 text-sm text-ink lumina-border-rose focus:bg-pearl focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-ink-soft">
-                  WhatsApp verificado
-                </label>
-                <input
-                  type="text"
-                  disabled
-                  value={customerSession.whatsapp}
-                  className="h-12 w-full rounded-full bg-blush-100/70 px-4 text-sm font-semibold text-ink-soft lumina-border-rose-soft cursor-not-allowed"
-                />
-              </div>
+          <div className="max-w-2xl space-y-6">
+            <div className="lumina-card-lg p-6 sm:p-8 space-y-6">
+              <h2 className="font-serif text-3xl font-semibold text-ink">
+                Meus Dados
+              </h2>
+              <form onSubmit={handleSaveData} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="account-name"
+                    className="mb-1 block text-xs font-bold uppercase tracking-wider text-ink-soft"
+                  >
+                    Nome completo
+                  </label>
+                  <input
+                    id="account-name"
+                    type="text"
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    className="h-12 w-full rounded-full bg-blush-50 px-4 text-sm text-ink lumina-border-rose focus:bg-pearl focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-ink-soft">
+                    WhatsApp verificado
+                  </label>
+                  <input
+                    type="text"
+                    disabled
+                    value={customerSession.whatsapp}
+                    className="h-12 w-full rounded-full bg-blush-100/70 px-4 text-sm font-semibold text-ink-soft lumina-border-rose-soft cursor-not-allowed"
+                  />
+                </div>
 
-              <label className="flex items-start gap-2.5 text-xs sm:text-sm text-ink-soft cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={customerSession.marketingOptIn}
-                  onChange={(e) =>
-                    updateCustomerSession({ marketingOptIn: e.target.checked })
-                  }
-                  className="mt-0.5 h-4 w-4 accent-plum shrink-0"
-                />
-                <span>
-                  Desejo receber novidades e promoções ocasionais no meu WhatsApp
-                  (Clube LUMINÁ).
+                <label className="flex items-start gap-2.5 text-xs sm:text-sm text-ink-soft cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={customerSession.marketingOptIn}
+                    onChange={(e) =>
+                      updateCustomerSession({ marketingOptIn: e.target.checked })
+                    }
+                    className="mt-0.5 h-4 w-4 accent-plum shrink-0"
+                  />
+                  <span>
+                    Desejo receber novidades e promoções ocasionais no meu WhatsApp
+                    (Clube LUMINÁ).
+                  </span>
+                </label>
+
+                <div className="flex flex-wrap gap-3 pt-2">
+                  <button
+                    type="submit"
+                    className="inline-flex h-11 items-center justify-center rounded-full bg-plum px-7 text-xs font-extrabold uppercase tracking-wider text-pearl hover:bg-ink cursor-pointer"
+                  >
+                    Salvar alterações
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportMyData}
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-blush-100 px-5 text-xs font-bold text-ink hover:bg-blush-200 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Baixar meus dados (.json)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={logoutCustomer}
+                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-rose-gold/30 px-6 text-xs font-bold text-ink-soft hover:bg-blush-50 cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sair
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Seção LGPD — Privacidade e Exclusão de Conta */}
+            <section className="lumina-card border-danger/25 p-6 sm:p-8 space-y-4">
+              <div className="flex items-start gap-3">
+                <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-danger/10 text-danger">
+                  <ShieldAlert className="h-5 w-5" aria-hidden="true" />
                 </span>
-              </label>
+                <div>
+                  <h3 className="font-serif text-2xl font-semibold text-ink">
+                    Privacidade e Exclusão de Conta (LGPD)
+                  </h3>
+                  <p className="mt-1 text-xs sm:text-sm leading-relaxed text-ink-soft">
+                    Você tem controle total sobre seus dados pessoais. Ao
+                    excluir sua conta:
+                  </p>
+                </div>
+              </div>
 
-              <div className="flex flex-wrap gap-3 pt-2">
+              <ul className="list-disc pl-5 text-xs sm:text-sm text-ink-soft space-y-1.5">
+                <li>
+                  Apagamos imediatamente sua conta, nome, WhatsApp, favoritos e
+                  endereços salvos;
+                </li>
+                <li>
+                  Pedidos antigos são <strong>anonimizados</strong> (nome
+                  substituído por <em>&ldquo;Conta excluída (LGPD)&rdquo;</em>,
+                  sem telefone nem endereço) apenas para manter a integridade
+                  financeira da loja;
+                </li>
+                <li>
+                  Avaliações enviadas perdem vínculo com seu nome e ficam como{' '}
+                  <em>&ldquo;Cliente LUMINÁ&rdquo;</em>.
+                </li>
+              </ul>
+
+              <div className="flex flex-wrap gap-3 pt-1">
                 <button
-                  type="submit"
-                  className="inline-flex h-11 items-center justify-center rounded-full bg-plum px-7 text-xs font-extrabold uppercase tracking-wider text-pearl hover:bg-ink cursor-pointer"
+                  type="button"
+                  onClick={() => {
+                    setDeleteConfirmText('');
+                    setDeleteError(null);
+                    setDeleteModalOpen(true);
+                  }}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-danger px-6 text-xs font-extrabold uppercase tracking-wider text-pearl hover:opacity-90 cursor-pointer"
                 >
-                  Salvar alterações
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Excluir minha conta agora
+                </button>
+                <Link
+                  href="/privacidade"
+                  className="inline-flex h-11 items-center justify-center rounded-full border border-rose-gold/30 bg-pearl px-5 text-xs font-bold text-ink hover:bg-blush-50"
+                >
+                  Solicitar exclusão / falar sobre meus dados
+                </Link>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Modal de confirmação de exclusão LGPD */}
+        {deleteModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-plum/45 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar exclusão de conta"
+          >
+            <div className="lumina-card-lg w-full max-w-md p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-serif text-2xl font-semibold text-ink">
+                  Confirmar exclusão
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  aria-label="Fechar modal"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-blush-50 text-ink cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm leading-relaxed text-ink-soft">
+                Esta ação é irreversível. Para confirmar a exclusão imediata dos
+                seus dados pessoais e anonimização de pedidos antigos, digite{' '}
+                <strong className="text-danger">EXCLUIR</strong> abaixo:
+              </p>
+
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="Digite EXCLUIR"
+                className="h-11 w-full rounded-full bg-blush-50 px-4 text-sm font-bold tracking-wider text-ink lumina-border-rose focus:bg-pearl focus:outline-none"
+              />
+
+              {deleteError && (
+                <p className="text-xs font-bold text-danger">{deleteError}</p>
+              )}
+
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  className="h-11 flex-1 rounded-full border border-rose-gold/30 text-xs font-bold text-ink-soft hover:bg-blush-50 cursor-pointer"
+                >
+                  Cancelar
                 </button>
                 <button
                   type="button"
-                  onClick={logoutCustomer}
-                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-danger/30 px-6 text-xs font-bold text-danger hover:bg-danger/10 cursor-pointer"
+                  disabled={deletingAccount}
+                  onClick={handleConfirmDeleteAccount}
+                  className="h-11 flex-1 rounded-full bg-danger px-4 text-xs font-extrabold uppercase tracking-wider text-pearl hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
-                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  Sair
+                  {deletingAccount ? 'Excluindo...' : 'Confirmar exclusão'}
                 </button>
               </div>
-            </form>
+            </div>
           </div>
         )}
       </div>
