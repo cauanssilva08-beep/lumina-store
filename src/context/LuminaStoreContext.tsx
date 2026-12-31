@@ -1,0 +1,1026 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  DEMO_COUPONS,
+  DEMO_PRODUCTS,
+  DEMO_REVIEWS,
+  STORE_SETTINGS_DEFAULT,
+} from '@/data/demo-data';
+import {
+  CartItem,
+  Coupon,
+  CustomerSession,
+  DeliveryType,
+  Order,
+  OrderAddress,
+  OrderItemSnapshot,
+  OrderStatus,
+  PaymentPreference,
+  Product,
+  Review,
+  ReviewStatus,
+  StoreSettings,
+} from '@/types/lumina';
+import { generateOrderCode, slugify } from '@/lib/format';
+
+const STORAGE_KEY = 'lumina_store_v1';
+
+export type ToastType = 'success' | 'info' | 'warning' | 'error';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastState {
+  id: string;
+  message: string;
+  type: ToastType;
+  action?: ToastAction;
+}
+
+export interface RemovedCartSnapshot {
+  item: CartItem;
+  productName: string;
+  variantName?: string | null;
+}
+
+export interface CreateOrderInput {
+  customerName: string;
+  customerWhatsapp: string;
+  whatsappConsent: boolean;
+  deliveryType: DeliveryType;
+  address?: OrderAddress | null;
+  paymentPreference: PaymentPreference;
+  notes?: string;
+}
+
+export interface CreateOrderResult {
+  order: Order;
+  duplicate: boolean;
+}
+
+interface PersistedState {
+  products: Product[];
+  cart: CartItem[];
+  favorites: string[];
+  customerSession: CustomerSession | null;
+  orders: Order[];
+  reviews: Review[];
+  coupons: Coupon[];
+  storeSettings: StoreSettings;
+  appliedCouponCode: string | null;
+  idempotencyMap: Record<string, string>;
+}
+
+interface LuminaStoreContextValue {
+  hydrated: boolean;
+  products: Product[];
+  cart: CartItem[];
+  favorites: string[];
+  customerSession: CustomerSession | null;
+  orders: Order[];
+  reviews: Review[];
+  coupons: Coupon[];
+  storeSettings: StoreSettings;
+  cartDrawerOpen: boolean;
+  appliedCouponCode: string | null;
+  appliedCoupon: Coupon | null;
+  toast: ToastState | null;
+  bagPulseKey: number;
+  lastRemovedCartItem: RemovedCartSnapshot | null;
+
+  // Derived cart helpers
+  cartCount: number;
+  cartSubtotal: number;
+  cartDiscount: number;
+  cartEstimatedTotal: number;
+  getAvailableStock: (product: Product, variantId?: string | null) => number;
+  getUnitPrice: (product: Product, variantId?: string | null) => number;
+  getVariantLabel: (product: Product, variantId?: string | null) => string | null;
+
+  // Cart actions
+  setCartDrawerOpen: (open: boolean) => void;
+  addToCart: (
+    productId: string,
+    variantId?: string | null,
+    quantity?: number,
+    options?: { openDrawer?: boolean; silent?: boolean }
+  ) => boolean;
+  updateCartQuantity: (
+    productId: string,
+    variantId: string | null | undefined,
+    quantity: number
+  ) => void;
+  removeFromCart: (productId: string, variantId?: string | null) => void;
+  undoRemoveFromCart: () => void;
+  clearLastRemoved: () => void;
+  clearCart: () => void;
+  applyCoupon: (code: string) => { ok: boolean; message: string };
+  removeCoupon: () => void;
+
+  // Favorites
+  toggleFavorite: (productId: string) => void;
+  isFavorite: (productId: string) => boolean;
+
+  // Customer session
+  loginCustomer: (session: CustomerSession) => void;
+  updateCustomerSession: (partial: Partial<CustomerSession>) => void;
+  logoutCustomer: () => void;
+
+  // Orders
+  createOrder: (input: CreateOrderInput, idempotencyKey: string) => CreateOrderResult | null;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => void;
+
+  // Admin: Products
+  addProduct: (product: Omit<Product, 'id' | 'slug'> & { id?: string; slug?: string }) => Product;
+  updateProduct: (productId: string, partial: Partial<Product>) => void;
+  deleteProduct: (productId: string) => void;
+  duplicateProduct: (productId: string) => Product | null;
+  adjustStock: (productId: string, variantId: string | null | undefined, nextStock: number) => void;
+
+  // Admin & Public: Reviews
+  addReview: (review: Omit<Review, 'id' | 'createdAt' | 'status'> & { status?: ReviewStatus }) => Review;
+  updateReviewStatus: (reviewId: string, status: ReviewStatus) => void;
+  replyToReview: (reviewId: string, reply: string) => void;
+  deleteReview: (reviewId: string) => void;
+
+  // Admin: Coupons
+  upsertCoupon: (coupon: Coupon) => void;
+  toggleCoupon: (code: string) => void;
+  deleteCoupon: (code: string) => void;
+
+  // Admin: Store settings
+  updateStoreSettings: (partial: Partial<StoreSettings>) => void;
+
+  // Reset
+  resetDemoData: () => void;
+
+  // Toast
+  showToast: (message: string, type?: ToastType, action?: ToastAction) => void;
+  dismissToast: () => void;
+}
+
+const LuminaStoreContext = createContext<LuminaStoreContextValue | null>(null);
+
+function sameCartLine(
+  item: CartItem,
+  productId: string,
+  variantId?: string | null
+): boolean {
+  return item.productId === productId && (item.variantId ?? null) === (variantId ?? null);
+}
+
+function makeId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function LuminaStoreProvider({ children }: { children: React.ReactNode }) {
+  const [hydrated, setHydrated] = useState(false);
+
+  const [products, setProducts] = useState<Product[]>(DEMO_PRODUCTS);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [customerSession, setCustomerSession] = useState<CustomerSession | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [reviews, setReviews] = useState<Review[]>(DEMO_REVIEWS);
+  const [coupons, setCoupons] = useState<Coupon[]>(DEMO_COUPONS);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(STORE_SETTINGS_DEFAULT);
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null);
+  const [idempotencyMap, setIdempotencyMap] = useState<Record<string, string>>({});
+
+  const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [bagPulseKey, setBagPulseKey] = useState(0);
+  const [lastRemovedCartItem, setLastRemovedCartItem] = useState<RemovedCartSnapshot | null>(null);
+
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idempotencyRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    idempotencyRef.current = idempotencyMap;
+  }, [idempotencyMap]);
+
+  // Hidratação inicial do localStorage
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PersistedState>;
+        if (Array.isArray(parsed.products) && parsed.products.length > 0) {
+          setProducts(parsed.products);
+        }
+        if (Array.isArray(parsed.cart)) setCart(parsed.cart);
+        if (Array.isArray(parsed.favorites)) setFavorites(parsed.favorites);
+        if (parsed.customerSession !== undefined) setCustomerSession(parsed.customerSession);
+        if (Array.isArray(parsed.orders)) setOrders(parsed.orders);
+        if (Array.isArray(parsed.reviews)) setReviews(parsed.reviews);
+        if (Array.isArray(parsed.coupons)) setCoupons(parsed.coupons);
+        if (parsed.storeSettings) {
+          setStoreSettings({ ...STORE_SETTINGS_DEFAULT, ...parsed.storeSettings });
+        }
+        if (parsed.appliedCouponCode !== undefined) {
+          setAppliedCouponCode(parsed.appliedCouponCode);
+        }
+        if (parsed.idempotencyMap && typeof parsed.idempotencyMap === 'object') {
+          setIdempotencyMap(parsed.idempotencyMap);
+          idempotencyRef.current = parsed.idempotencyMap;
+        }
+      }
+    } catch {
+      // Mantém dados padrão se o localStorage estiver inválido ou indisponível
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  // Persistência automática em localStorage
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const snapshot: PersistedState = {
+        products,
+        cart,
+        favorites,
+        customerSession,
+        orders,
+        reviews,
+        coupons,
+        storeSettings,
+        appliedCouponCode,
+        idempotencyMap,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {
+      // Ignora erro de cota ou modo privado restrito
+    }
+  }, [
+    hydrated,
+    products,
+    cart,
+    favorites,
+    customerSession,
+    orders,
+    reviews,
+    coupons,
+    storeSettings,
+    appliedCouponCode,
+    idempotencyMap,
+  ]);
+
+  // Limpa timer de toast ao desmontar
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (message: string, type: ToastType = 'info', action?: ToastAction) => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      const next: ToastState = {
+        id: makeId('toast'),
+        message,
+        type,
+        action,
+      };
+      setToast(next);
+      toastTimerRef.current = setTimeout(() => {
+        setToast((current) => (current?.id === next.id ? null : current));
+        toastTimerRef.current = null;
+      }, action ? 5500 : 3500);
+    },
+    []
+  );
+
+  const getAvailableStock = useCallback((product: Product, variantId?: string | null): number => {
+    if (variantId && product.variants.length > 0) {
+      const variant = product.variants.find((v) => v.id === variantId);
+      return variant ? Math.max(0, variant.stock) : 0;
+    }
+    return Math.max(0, product.stock);
+  }, []);
+
+  const getUnitPrice = useCallback((product: Product, variantId?: string | null): number => {
+    if (variantId && product.variants.length > 0) {
+      const variant = product.variants.find((v) => v.id === variantId);
+      if (variant && typeof variant.priceOverride === 'number') {
+        return variant.priceOverride;
+      }
+    }
+    return product.price;
+  }, []);
+
+  const getVariantLabel = useCallback((product: Product, variantId?: string | null): string | null => {
+    if (!variantId || product.variants.length === 0) return null;
+    return product.variants.find((v) => v.id === variantId)?.name ?? null;
+  }, []);
+
+  const cartCount = useMemo(
+    () => cart.reduce((acc, item) => acc + item.quantity, 0),
+    [cart]
+  );
+
+  const cartSubtotal = useMemo(() => {
+    return cart.reduce((acc, item) => {
+      const product = products.find((p) => p.id === item.productId);
+      if (!product) return acc;
+      return acc + getUnitPrice(product, item.variantId) * item.quantity;
+    }, 0);
+  }, [cart, products, getUnitPrice]);
+
+  const appliedCoupon = useMemo(() => {
+    if (!appliedCouponCode) return null;
+    const found = coupons.find(
+      (c) => c.code.toUpperCase() === appliedCouponCode.toUpperCase() && c.isActive
+    );
+    if (!found) return null;
+    if (cartSubtotal < found.minOrderValue) return null;
+    return found;
+  }, [appliedCouponCode, coupons, cartSubtotal]);
+
+  const cartDiscount = useMemo(() => {
+    if (!appliedCoupon) return 0;
+    return Number(((cartSubtotal * appliedCoupon.discountPercent) / 100).toFixed(2));
+  }, [appliedCoupon, cartSubtotal]);
+
+  const cartEstimatedTotal = useMemo(
+    () => Math.max(0, Number((cartSubtotal - cartDiscount).toFixed(2))),
+    [cartSubtotal, cartDiscount]
+  );
+
+  const addToCart = useCallback(
+    (
+      productId: string,
+      variantId?: string | null,
+      quantity = 1,
+      options?: { openDrawer?: boolean; silent?: boolean }
+    ): boolean => {
+      const product = products.find((p) => p.id === productId);
+      if (!product || !product.isActive) {
+        showToast('Produto indisponível no momento.', 'warning');
+        return false;
+      }
+
+      const resolvedVariantId =
+        variantId ?? (product.variants.length === 1 ? product.variants[0].id : null);
+      const maxStock = getAvailableStock(product, resolvedVariantId);
+
+      if (maxStock <= 0) {
+        showToast(`${product.name} está esgotado no momento.`, 'warning');
+        return false;
+      }
+
+      const existing = cart.find((item) => sameCartLine(item, productId, resolvedVariantId));
+      const nextQty = Math.min(maxStock, (existing?.quantity ?? 0) + Math.max(1, quantity));
+
+      if (existing && nextQty === existing.quantity) {
+        showToast(`Limite de estoque atingido (${maxStock} un.).`, 'warning');
+        return false;
+      }
+
+      setCart((prev) => {
+        const idx = prev.findIndex((item) => sameCartLine(item, productId, resolvedVariantId));
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = { ...updated[idx], quantity: nextQty };
+          return updated;
+        }
+        return [
+          ...prev,
+          { productId, variantId: resolvedVariantId, quantity: Math.min(maxStock, Math.max(1, quantity)) },
+        ];
+      });
+
+      setBagPulseKey((k) => k + 1);
+      if (options?.openDrawer !== false) {
+        setCartDrawerOpen(true);
+      }
+      if (!options?.silent) {
+        const variantLabel = getVariantLabel(product, resolvedVariantId);
+        showToast(
+          variantLabel
+            ? `${product.name} (${variantLabel}) adicionado à sacola.`
+            : `${product.name} adicionado à sacola.`,
+          'success'
+        );
+      }
+      return true;
+    },
+    [products, cart, getAvailableStock, getVariantLabel, showToast]
+  );
+
+  const updateCartQuantity = useCallback(
+    (productId: string, variantId: string | null | undefined, quantity: number) => {
+      const product = products.find((p) => p.id === productId);
+      if (!product) return;
+
+      if (quantity <= 0) {
+        setCart((prev) => prev.filter((item) => !sameCartLine(item, productId, variantId)));
+        return;
+      }
+
+      const maxStock = getAvailableStock(product, variantId);
+      const clamped = Math.min(maxStock, quantity);
+      if (quantity > maxStock) {
+        showToast(`Apenas ${maxStock} unidade(s) disponível(is).`, 'warning');
+      }
+
+      setCart((prev) =>
+        prev.map((item) =>
+          sameCartLine(item, productId, variantId) ? { ...item, quantity: clamped } : item
+        )
+      );
+    },
+    [products, getAvailableStock, showToast]
+  );
+
+  const undoRemoveFromCart = useCallback(() => {
+    setLastRemovedCartItem((snapshot) => {
+      if (!snapshot) return null;
+      const product = products.find((p) => p.id === snapshot.item.productId);
+      const maxStock = product
+        ? getAvailableStock(product, snapshot.item.variantId)
+        : snapshot.item.quantity;
+
+      setCart((prev) => {
+        const exists = prev.find((i) =>
+          sameCartLine(i, snapshot.item.productId, snapshot.item.variantId)
+        );
+        if (exists) {
+          return prev.map((i) =>
+            sameCartLine(i, snapshot.item.productId, snapshot.item.variantId)
+              ? { ...i, quantity: Math.min(maxStock, i.quantity + snapshot.item.quantity) }
+              : i
+          );
+        }
+        return [
+          ...prev,
+          { ...snapshot.item, quantity: Math.max(1, Math.min(maxStock, snapshot.item.quantity)) },
+        ];
+      });
+      setBagPulseKey((k) => k + 1);
+      return null;
+    });
+    dismissToast();
+  }, [products, getAvailableStock, dismissToast]);
+
+  const removeFromCart = useCallback(
+    (productId: string, variantId?: string | null) => {
+      const target = cart.find((item) => sameCartLine(item, productId, variantId));
+      if (!target) return;
+
+      const product = products.find((p) => p.id === productId);
+      const productName = product?.name ?? 'Produto';
+      const variantName = product ? getVariantLabel(product, variantId) : null;
+
+      setCart((prev) => prev.filter((item) => !sameCartLine(item, productId, variantId)));
+      setLastRemovedCartItem({ item: target, productName, variantName });
+
+      showToast(`"${productName}" removido da sacola.`, 'info', {
+        label: 'Desfazer',
+        onClick: () => {
+          setCart((prev) => {
+            const exists = prev.find((i) =>
+              sameCartLine(i, target.productId, target.variantId)
+            );
+            if (exists) return prev;
+            return [...prev, target];
+          });
+          setLastRemovedCartItem(null);
+          setBagPulseKey((k) => k + 1);
+          dismissToast();
+        },
+      });
+    },
+    [cart, products, getVariantLabel, showToast, dismissToast]
+  );
+
+  const clearLastRemoved = useCallback(() => {
+    setLastRemovedCartItem(null);
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCart([]);
+    setAppliedCouponCode(null);
+  }, []);
+
+  const applyCoupon = useCallback(
+    (rawCode: string): { ok: boolean; message: string } => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) {
+        return { ok: false, message: 'Digite um código de cupom.' };
+      }
+      const coupon = coupons.find((c) => c.code.toUpperCase() === code && c.isActive);
+      if (!coupon) {
+        return { ok: false, message: 'Cupom inválido ou inativo.' };
+      }
+      if (cartSubtotal < coupon.minOrderValue) {
+        return {
+          ok: false,
+          message: `Pedido mínimo de R$ ${coupon.minOrderValue.toFixed(2).replace('.', ',')} para usar ${coupon.code}.`,
+        };
+      }
+      setAppliedCouponCode(coupon.code.toUpperCase());
+      showToast(`Cupom ${coupon.code} (${coupon.discountPercent}% OFF) aplicado!`, 'success');
+      return {
+        ok: true,
+        message: `Cupom ${coupon.code} aplicado (${coupon.discountPercent}% de desconto).`,
+      };
+    },
+    [coupons, cartSubtotal, showToast]
+  );
+
+  const removeCoupon = useCallback(() => {
+    setAppliedCouponCode(null);
+    showToast('Cupom removido.', 'info');
+  }, [showToast]);
+
+  const toggleFavorite = useCallback(
+    (productId: string) => {
+      setFavorites((prev) => {
+        const exists = prev.includes(productId);
+        const product = products.find((p) => p.id === productId);
+        if (exists) {
+          showToast(
+            product ? `${product.name} removido dos favoritos.` : 'Removido dos favoritos.',
+            'info'
+          );
+          return prev.filter((id) => id !== productId);
+        }
+        showToast(
+          product ? `${product.name} salvo nos favoritos.` : 'Salvo nos favoritos.',
+          'success'
+        );
+        return [...prev, productId];
+      });
+    },
+    [products, showToast]
+  );
+
+  const isFavorite = useCallback(
+    (productId: string) => favorites.includes(productId),
+    [favorites]
+  );
+
+  const loginCustomer = useCallback(
+    (session: CustomerSession) => {
+      setCustomerSession(session);
+      showToast(`Bem-vinda, ${session.fullName.split(' ')[0]}!`, 'success');
+    },
+    [showToast]
+  );
+
+  const updateCustomerSession = useCallback((partial: Partial<CustomerSession>) => {
+    setCustomerSession((prev) => (prev ? { ...prev, ...partial } : prev));
+  }, []);
+
+  const logoutCustomer = useCallback(() => {
+    setCustomerSession(null);
+    showToast('Você saiu da sua conta.', 'info');
+  }, [showToast]);
+
+  const createOrder = useCallback(
+    (input: CreateOrderInput, idempotencyKey: string): CreateOrderResult | null => {
+      const normalizedKey = idempotencyKey.trim();
+      if (normalizedKey) {
+        const existingOrderId = idempotencyRef.current[normalizedKey];
+        if (existingOrderId) {
+          const existingOrder = orders.find((o) => o.id === existingOrderId);
+          if (existingOrder) {
+            return { order: existingOrder, duplicate: true };
+          }
+        }
+      }
+
+      if (cart.length === 0) {
+        showToast('Sua sacola está vazia.', 'warning');
+        return null;
+      }
+
+      const items: OrderItemSnapshot[] = [];
+      for (const line of cart) {
+        const product = products.find((p) => p.id === line.productId);
+        if (!product) continue;
+        const unitPrice = getUnitPrice(product, line.variantId);
+        const variantName = getVariantLabel(product, line.variantId);
+        items.push({
+          productId: product.id,
+          variantId: line.variantId ?? null,
+          productName: product.name,
+          variantName,
+          imageUrl: product.imageOriginal || product.imageCutout,
+          unitPrice,
+          quantity: line.quantity,
+          lineTotal: Number((unitPrice * line.quantity).toFixed(2)),
+        });
+      }
+
+      if (items.length === 0) {
+        showToast('Não foi possível montar os itens do pedido.', 'error');
+        return null;
+      }
+
+      const subtotal = Number(items.reduce((acc, i) => acc + i.lineTotal, 0).toFixed(2));
+      const coupon = appliedCoupon;
+      const discountAmount = coupon
+        ? Number(((subtotal * coupon.discountPercent) / 100).toFixed(2))
+        : 0;
+      const qualifiesFreeDelivery =
+        input.deliveryType === 'retirada' ||
+        (storeSettings.freeDeliveryThreshold !== null &&
+          subtotal >= storeSettings.freeDeliveryThreshold);
+      const deliveryFee =
+        qualifiesFreeDelivery || storeSettings.deliveryFee === null
+          ? 0
+          : storeSettings.deliveryFee;
+      const estimatedTotal = Math.max(
+        0,
+        Number((subtotal - discountAmount + deliveryFee).toFixed(2))
+      );
+
+      const newOrder: Order = {
+        id: makeId('ord'),
+        code: generateOrderCode(),
+        customerName: input.customerName.trim(),
+        customerWhatsapp: input.customerWhatsapp.trim(),
+        whatsappConsent: input.whatsappConsent,
+        deliveryType: input.deliveryType,
+        address: input.deliveryType === 'entrega' ? input.address ?? null : null,
+        paymentPreference: input.paymentPreference,
+        couponCode: coupon?.code ?? null,
+        subtotal,
+        discountAmount,
+        deliveryFee,
+        estimatedTotal,
+        notes: input.notes?.trim() || undefined,
+        status: 'novo',
+        items,
+        createdAt: new Date().toISOString(),
+      };
+
+      setOrders((prev) => [newOrder, ...prev]);
+      if (normalizedKey) {
+        setIdempotencyMap((prev) => {
+          const next = { ...prev, [normalizedKey]: newOrder.id };
+          idempotencyRef.current = next;
+          return next;
+        });
+      }
+      setCart([]);
+      setAppliedCouponCode(null);
+      setCartDrawerOpen(false);
+      showToast(`Pedido ${newOrder.code} enviado com sucesso!`, 'success');
+      return { order: newOrder, duplicate: false };
+    },
+    [cart, products, orders, appliedCoupon, storeSettings, getUnitPrice, getVariantLabel, showToast]
+  );
+
+  const updateOrderStatus = useCallback(
+    (orderId: string, status: OrderStatus) => {
+      setOrders((prev) =>
+        prev.map((order) => (order.id === orderId ? { ...order, status } : order))
+      );
+      showToast('Status do pedido atualizado.', 'success');
+    },
+    [showToast]
+  );
+
+  // Admin: Products
+  const addProduct = useCallback(
+    (data: Omit<Product, 'id' | 'slug'> & { id?: string; slug?: string }): Product => {
+      const next: Product = {
+        ...data,
+        id: data.id ?? makeId('prod'),
+        slug: data.slug ?? slugify(data.name),
+      };
+      setProducts((prev) => [next, ...prev]);
+      showToast(`Produto "${next.name}" criado.`, 'success');
+      return next;
+    },
+    [showToast]
+  );
+
+  const updateProduct = useCallback(
+    (productId: string, partial: Partial<Product>) => {
+      setProducts((prev) =>
+        prev.map((product) => (product.id === productId ? { ...product, ...partial } : product))
+      );
+      showToast('Produto atualizado.', 'success');
+    },
+    [showToast]
+  );
+
+  const deleteProduct = useCallback(
+    (productId: string) => {
+      setProducts((prev) => prev.filter((p) => p.id !== productId));
+      setCart((prev) => prev.filter((item) => item.productId !== productId));
+      setFavorites((prev) => prev.filter((id) => id !== productId));
+      showToast('Produto removido do catálogo.', 'info');
+    },
+    [showToast]
+  );
+
+  const duplicateProduct = useCallback(
+    (productId: string): Product | null => {
+      const original = products.find((p) => p.id === productId);
+      if (!original) return null;
+      const copy: Product = {
+        ...original,
+        id: makeId('prod'),
+        slug: `${original.slug}-copia-${Date.now().toString(36).slice(-4)}`,
+        name: `${original.name} (Cópia)`,
+        isFeaturedHero: false,
+      };
+      setProducts((prev) => [copy, ...prev]);
+      showToast(`Produto duplicado: "${copy.name}".`, 'success');
+      return copy;
+    },
+    [products, showToast]
+  );
+
+  const adjustStock = useCallback(
+    (productId: string, variantId: string | null | undefined, nextStock: number) => {
+      const safeStock = Math.max(0, Math.floor(nextStock));
+      setProducts((prev) =>
+        prev.map((product) => {
+          if (product.id !== productId) return product;
+          if (variantId && product.variants.length > 0) {
+            const variants = product.variants.map((v) =>
+              v.id === variantId ? { ...v, stock: safeStock } : v
+            );
+            const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
+            return { ...product, variants, stock: totalStock };
+          }
+          return { ...product, stock: safeStock };
+        })
+      );
+      showToast('Estoque atualizado.', 'success');
+    },
+    [showToast]
+  );
+
+  // Reviews
+  const addReview = useCallback(
+    (input: Omit<Review, 'id' | 'createdAt' | 'status'> & { status?: ReviewStatus }): Review => {
+      const next: Review = {
+        ...input,
+        id: makeId('rev'),
+        status: input.status ?? 'pendente',
+        createdAt: new Date().toISOString(),
+      };
+      setReviews((prev) => [next, ...prev]);
+      showToast('Avaliação enviada para moderação.', 'success');
+      return next;
+    },
+    [showToast]
+  );
+
+  const updateReviewStatus = useCallback(
+    (reviewId: string, status: ReviewStatus) => {
+      setReviews((prev) =>
+        prev.map((r) => (r.id === reviewId ? { ...r, status } : r))
+      );
+      showToast(`Avaliação marcada como ${status}.`, 'success');
+    },
+    [showToast]
+  );
+
+  const replyToReview = useCallback(
+    (reviewId: string, reply: string) => {
+      setReviews((prev) =>
+        prev.map((r) => (r.id === reviewId ? { ...r, storeReply: reply.trim() || null } : r))
+      );
+      showToast('Resposta da loja salva.', 'success');
+    },
+    [showToast]
+  );
+
+  const deleteReview = useCallback(
+    (reviewId: string) => {
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      showToast('Avaliação removida.', 'info');
+    },
+    [showToast]
+  );
+
+  // Coupons
+  const upsertCoupon = useCallback(
+    (coupon: Coupon) => {
+      const normalizedCode = coupon.code.trim().toUpperCase();
+      if (!normalizedCode) return;
+      setCoupons((prev) => {
+        const exists = prev.some((c) => c.code.toUpperCase() === normalizedCode);
+        if (exists) {
+          return prev.map((c) =>
+            c.code.toUpperCase() === normalizedCode ? { ...coupon, code: normalizedCode } : c
+          );
+        }
+        return [...prev, { ...coupon, code: normalizedCode }];
+      });
+      showToast(`Cupom ${normalizedCode} salvo.`, 'success');
+    },
+    [showToast]
+  );
+
+  const toggleCoupon = useCallback(
+    (code: string) => {
+      const normalized = code.toUpperCase();
+      setCoupons((prev) =>
+        prev.map((c) => (c.code.toUpperCase() === normalized ? { ...c, isActive: !c.isActive } : c))
+      );
+      showToast('Status do cupom alterado.', 'info');
+    },
+    [showToast]
+  );
+
+  const deleteCoupon = useCallback(
+    (code: string) => {
+      const normalized = code.toUpperCase();
+      setCoupons((prev) => prev.filter((c) => c.code.toUpperCase() !== normalized));
+      setAppliedCouponCode((curr) => (curr?.toUpperCase() === normalized ? null : curr));
+      showToast(`Cupom ${normalized} removido.`, 'info');
+    },
+    [showToast]
+  );
+
+  // Store Settings
+  const updateStoreSettings = useCallback(
+    (partial: Partial<StoreSettings>) => {
+      setStoreSettings((prev) => ({ ...prev, ...partial }));
+      showToast('Configurações da loja atualizadas.', 'success');
+    },
+    [showToast]
+  );
+
+  const resetDemoData = useCallback(() => {
+    setProducts(DEMO_PRODUCTS);
+    setCart([]);
+    setFavorites([]);
+    setCustomerSession(null);
+    setOrders([]);
+    setReviews(DEMO_REVIEWS);
+    setCoupons(DEMO_COUPONS);
+    setStoreSettings(STORE_SETTINGS_DEFAULT);
+    setAppliedCouponCode(null);
+    setIdempotencyMap({});
+    idempotencyRef.current = {};
+    setLastRemovedCartItem(null);
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    showToast('Dados demonstrativos restaurados.', 'success');
+  }, [showToast]);
+
+  const value = useMemo<LuminaStoreContextValue>(
+    () => ({
+      hydrated,
+      products,
+      cart,
+      favorites,
+      customerSession,
+      orders,
+      reviews,
+      coupons,
+      storeSettings,
+      cartDrawerOpen,
+      appliedCouponCode,
+      appliedCoupon,
+      toast,
+      bagPulseKey,
+      lastRemovedCartItem,
+      cartCount,
+      cartSubtotal,
+      cartDiscount,
+      cartEstimatedTotal,
+      getAvailableStock,
+      getUnitPrice,
+      getVariantLabel,
+      setCartDrawerOpen,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      undoRemoveFromCart,
+      clearLastRemoved,
+      clearCart,
+      applyCoupon,
+      removeCoupon,
+      toggleFavorite,
+      isFavorite,
+      loginCustomer,
+      updateCustomerSession,
+      logoutCustomer,
+      createOrder,
+      updateOrderStatus,
+      addProduct,
+      updateProduct,
+      deleteProduct,
+      duplicateProduct,
+      adjustStock,
+      addReview,
+      updateReviewStatus,
+      replyToReview,
+      deleteReview,
+      upsertCoupon,
+      toggleCoupon,
+      deleteCoupon,
+      updateStoreSettings,
+      resetDemoData,
+      showToast,
+      dismissToast,
+    }),
+    [
+      hydrated,
+      products,
+      cart,
+      favorites,
+      customerSession,
+      orders,
+      reviews,
+      coupons,
+      storeSettings,
+      cartDrawerOpen,
+      appliedCouponCode,
+      appliedCoupon,
+      toast,
+      bagPulseKey,
+      lastRemovedCartItem,
+      cartCount,
+      cartSubtotal,
+      cartDiscount,
+      cartEstimatedTotal,
+      getAvailableStock,
+      getUnitPrice,
+      getVariantLabel,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      undoRemoveFromCart,
+      clearLastRemoved,
+      clearCart,
+      applyCoupon,
+      removeCoupon,
+      toggleFavorite,
+      isFavorite,
+      loginCustomer,
+      updateCustomerSession,
+      logoutCustomer,
+      createOrder,
+      updateOrderStatus,
+      addProduct,
+      updateProduct,
+      deleteProduct,
+      duplicateProduct,
+      adjustStock,
+      addReview,
+      updateReviewStatus,
+      replyToReview,
+      deleteReview,
+      upsertCoupon,
+      toggleCoupon,
+      deleteCoupon,
+      updateStoreSettings,
+      resetDemoData,
+      showToast,
+      dismissToast,
+    ]
+  );
+
+  return (
+    <LuminaStoreContext.Provider value={value}>
+      {children}
+    </LuminaStoreContext.Provider>
+  );
+}
+
+export function useLuminaStore(): LuminaStoreContextValue {
+  const ctx = useContext(LuminaStoreContext);
+  if (!ctx) {
+    throw new Error('useLuminaStore deve ser usado dentro de LuminaStoreProvider.');
+  }
+  return ctx;
+}
